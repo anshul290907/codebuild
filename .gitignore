@@ -1,1 +1,71 @@
-node_modules
+# ==============================
+# ENVIRONMENT VARIABLES & SECRETS
+# ==============================
+.env
+.env.*
+!.env.example
+
+# ==============================
+# PYTHON
+# ==============================
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# ==============================
+# DATABASE
+# ==============================
+*.db
+*.sqlite
+*.sqlite3
+
+# ==============================
+# UPLOADS & GENERATED DATA
+# ==============================
+uploads/
+temp/
+tmp/
+
+# ==============================
+# NODE.JS & FRONTEND
+# ==============================
+node_modules/
+dist/
+build/
+.vite/
+*.tsbuildinfo
+
+# ==============================
+# PACKAGE MANAGER
+# ==============================
+.pnpm-store/
+
+# ==============================
+# IDE & EDITORS
+# ==============================
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# ==============================
+# LOGS
+# ==============================
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+
+# ==============================
+# OPERATING SYSTEM
+# ==============================
+.DS_Store
+Thumbs.db
+desktop.ini

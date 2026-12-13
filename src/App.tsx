@@ -1,9 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { Link, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import { Activity, Anchor, ArrowDownRight, ArrowLeft, ArrowRight, ArrowUpRight, BarChart3, Bell, BookOpen, Check, ChevronDown, ChevronRight, CircleHelp, Compass, Crosshair, Download, Earth, ExternalLink, Eye, Filter, Globe2, Layers, LifeBuoy, Menu, Mountain, Radio, Search, Settings2, ShieldCheck, SlidersHorizontal, Waves, X } from 'lucide-react'
 import { Area, AreaChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { motion } from 'framer-motion'
-import { apiConfigured, apiRequest } from './services/api'
+import {
+  apiConfigured,
+  apiRequest,
+  apiImageUrl,
+  downloadReportPDF
+} from './services/api'
 import GeoMap, { monitoringLocations, type LocationData } from './components/GeoMap'
 import InteractiveGlobe from './components/InteractiveGlobe'
 
@@ -55,7 +61,7 @@ export default function App() {
   </div>
 }
 
-function PageHeading({ eyebrow, title, children, action }: { eyebrow?: string; title: string; children?: React.ReactNode; action?: React.ReactNode }) {
+function PageHeading({ eyebrow, title, children, action }: { eyebrow?: string; title: string; children?: ReactNode; action?: ReactNode }) {
   return <div className="page-heading"><div>{eyebrow && <p className="eyebrow">{eyebrow}</p>}<h1>{title}</h1>{children && <p className="heading-copy">{children}</p>}</div>{action}</div>
 }
 
@@ -176,34 +182,647 @@ const missions = [
 function Satellites() {
   const [mission, setMission] = useState(missions[0])
   const [category, setCategory] = useState('All categories')
-  return <main className="page-content"><PageHeading eyebrow="OBSERVATION CATALOGUE" title="Satellite explorer">Understand the missions behind Earth observation — and what their data can and cannot tell us.</PageHeading><div className="catalogue-toolbar"><label className="search-field"><Search size={16} /><input placeholder="Search missions or sensors" onChange={e => { const found = missions.find(m => m.name.toLowerCase().includes(e.target.value.toLowerCase())); if (found) setMission(found) }} /></label><select className="select-button" value={category} onChange={e => setCategory(e.target.value)}><option>All categories</option><option>Land monitoring</option><option>Marine monitoring</option><option>Radar</option></select><button className="select-button"><Filter size={14} /> Filters</button></div>
-      <div className="mission-layout"><aside className="panel mission-list"><span className="eyebrow">MISSIONS · 05</span>{missions.map((m, i) => <button key={m.name} onClick={() => setMission(m)} className={mission.name === m.name ? 'active' : ''}><span className="mission-number">0{i + 1}</span><span><b>{m.name}</b><small>{m.application}</small></span><ChevronRight size={15} /></button>)}</aside><section className="panel mission-detail"><div className="mission-detail-head"><div className="mission-orbit"><Radio size={25} /></div><span className="meta-tag">MISSION REFERENCE</span></div><p className="eyebrow">MISSION PROFILE</p><h2>{mission.name}</h2><p className="mission-app">{mission.application}</p><div className="mission-data-grid"><div><span>RELEVANT SENSORS</span><p>{mission.sensor}</p></div><div><span>WHAT IT OBSERVES</span><p>{mission.observes}</p></div><div><span>HOW GEOPULSE USES IT</span><p>{mission.use}</p></div><div><span>LIMITATIONS</span><p>{mission.limitation}</p></div></div><div className="availability-note"><CircleHelp size={16} /><span><b>Observation availability is not confirmed</b><small>No satellite catalogue or provider has been queried. Choose mission and location to prepare a request when a data backend is connected.</small></span></div><button className="button" onClick={() => alert('Connect a satellite catalogue API to retrieve available scenes.')}>Inspect available observations <ArrowRight size={15} /></button></section></div><section className="analyst-panel"><div className="analyst-avatar"><Activity size={20} /></div><div><span className="eyebrow">GEOPULSE AI ANALYST</span><h2>Meet your GeoPulse Analyst.</h2><p>Structured analysis, grounded in observation data, with limitations and confidence clearly stated.</p></div><Link to="/dashboard" className="button button-quiet">Explore analyst view <ArrowRight size={15} /></Link></section><Analyst /></main>
+  const [query, setQuery] = useState('')
+
+  const filteredMissions = useMemo(() => {
+    const normalizedQuery = query.trim().toLowerCase()
+
+    return missions.filter(item => {
+      const matchesCategory =
+        category === 'All categories' ||
+        (category === 'Radar' && item.name === 'Sentinel-1') ||
+        (category === 'Marine monitoring' && ['Sentinel-3', 'Oceansat'].includes(item.name)) ||
+        (category === 'Land monitoring' && ['Sentinel-2', 'Landsat'].includes(item.name))
+
+      const searchableText = [
+        item.name,
+        item.application,
+        item.sensor,
+        item.observes,
+        item.use,
+      ].join(' ').toLowerCase()
+
+      return matchesCategory && (!normalizedQuery || searchableText.includes(normalizedQuery))
+    })
+  }, [category, query])
+
+  useEffect(() => {
+    if (!filteredMissions.some(item => item.name === mission.name) && filteredMissions.length > 0) {
+      setMission(filteredMissions[0])
+    }
+  }, [filteredMissions, mission.name])
+
+  const selectedMission = filteredMissions.find(item => item.name === mission.name) ?? filteredMissions[0]
+
+  return <main className="page-content">
+    <PageHeading eyebrow="OBSERVATION CATALOGUE" title="Satellite explorer">
+      Understand the missions behind Earth observation — and what their data can and cannot tell us.
+    </PageHeading>
+    <div className="catalogue-toolbar">
+      <label className="search-field">
+        <Search size={16} />
+        <input
+          value={query}
+          placeholder="Search missions or sensors"
+          onChange={event => setQuery(event.target.value)}
+          aria-label="Search missions or sensors"
+        />
+      </label>
+      <select className="select-button" value={category} onChange={event => setCategory(event.target.value)} aria-label="Filter satellite missions by category">
+        <option>All categories</option>
+        <option>Land monitoring</option>
+        <option>Marine monitoring</option>
+        <option>Radar</option>
+      </select>
+    </div>
+
+    <div className="mission-layout">
+      <aside className="panel mission-list">
+        <span className="eyebrow">MISSIONS · {filteredMissions.length.toString().padStart(2, '0')}</span>
+        {filteredMissions.length === 0 ? (
+          <p className="small-muted">No missions match your search. Try another term or category.</p>
+        ) : filteredMissions.map((item, index) => (
+          <button key={item.name} onClick={() => setMission(item)} className={selectedMission?.name === item.name ? 'active' : ''}>
+            <span className="mission-number">{String(index + 1).padStart(2, '0')}</span>
+            <span><b>{item.name}</b><small>{item.application}</small></span>
+            <ChevronRight size={15} />
+          </button>
+        ))}
+      </aside>
+
+      {selectedMission ? (
+        <section className="panel mission-detail">
+          <div className="mission-detail-head">
+            <div className="mission-orbit"><Radio size={25} /></div>
+            <span className="meta-tag">MISSION REFERENCE</span>
+          </div>
+          <p className="eyebrow">MISSION PROFILE</p>
+          <h2>{selectedMission.name}</h2>
+          <p className="mission-app">{selectedMission.application}</p>
+          <div className="mission-data-grid">
+            <div><span>RELEVANT SENSORS</span><p>{selectedMission.sensor}</p></div>
+            <div><span>WHAT IT OBSERVES</span><p>{selectedMission.observes}</p></div>
+            <div><span>HOW GEOPULSE USES IT</span><p>{selectedMission.use}</p></div>
+            <div><span>LIMITATIONS</span><p>{selectedMission.limitation}</p></div>
+          </div>
+          <div className="availability-note">
+            <CircleHelp size={16} />
+            <span><b>Observation availability is not confirmed</b><small>No satellite catalogue or provider has been queried. This page currently provides mission reference information only.</small></span>
+          </div>
+        </section>
+      ) : (
+        <section className="panel mission-detail"><h2>No matching missions</h2><p>Clear the search or select another category.</p></section>
+      )}
+    </div>
+
+    <section className="analyst-panel">
+      <div className="analyst-avatar"><Activity size={20} /></div>
+      <div><span className="eyebrow">GEOPULSE AI ANALYST</span><h2>Meet your GeoPulse Analyst.</h2><p>Structured analysis, grounded in observation data, with limitations and confidence clearly stated.</p></div>
+      <Link to="/history" className="button button-quiet">View saved analyses <ArrowRight size={15} /></Link>
+    </section>
+    <Analyst />
+  </main>
 }
 
 function Analyst() {
-  const [status, setStatus] = useState(apiConfigured ? 'ready' : 'offline')
-  const runAnalysis = async () => {
-    if (!apiConfigured) { setStatus('offline'); return }
-    setStatus('loading')
-    try {
-      await apiRequest('/api/v1/analysis', { method: 'POST', body: JSON.stringify({ location: 'Assam', analysis_type: 'flood' }) })
-      setStatus('ready')
-    } catch { setStatus('error') }
-  }
-  return <section className="panel analyst-card"><div className="panel-head"><div><span className="eyebrow">STRUCTURED ANALYSIS PANEL</span><h2>GeoPulse Analyst</h2></div><span className={`status-tag ${status === 'error' ? 'warning-tag' : ''}`}>{status === 'loading' ? 'REQUESTING…' : status === 'error' ? 'API UNAVAILABLE' : status === 'offline' ? 'API NOT CONNECTED' : 'API CONNECTED'}</span></div><div className="analyst-grid"><div><span className="eyebrow">SELECTED LOCATION</span><b>None selected</b></div><div><span className="eyebrow">ANALYSIS TYPE</span><b>Awaiting request</b></div><div><span className="eyebrow">OBSERVATIONS</span><b>Not retrieved</b></div><div><span className="eyebrow">DETECTED CHANGES</span><b>Awaiting analysis</b></div></div><div className="analyst-explanation"><b>{status === 'offline' ? 'Connect an analysis service' : status === 'error' ? 'Backend connection failed' : status === 'loading' ? 'Requesting analysis' : 'Analysis service connected'}</b><p>{status === 'offline' ? 'Set VITE_API_BASE_URL and configure the FastAPI analysis endpoint to request structured results.' : status === 'error' ? 'The configured API could not be reached. Check VITE_API_BASE_URL and the backend service.' : status === 'loading' ? 'Waiting for a response from the configured analysis service.' : 'The analysis service is configured. Select a location and request an analysis to load results.'}</p></div><div className="analyst-foot"><span><ShieldCheck size={14} /> Confidence and data quality are reported by the backend</span><button className="button button-small" onClick={runAnalysis} disabled={status === 'offline' || status === 'loading'}>{status === 'loading' ? 'Connecting…' : 'Request analysis'} <ArrowRight size={14} /></button></div></section>
+  return (
+    <section className="panel analyst-card">
+      <div className="panel-head">
+        <div><span className="eyebrow">STRUCTURED ANALYSIS PANEL</span><h2>GeoPulse Analyst</h2></div>
+        <span className="status-tag warning-tag">INTEGRATION PENDING</span>
+      </div>
+      <div className="analyst-grid">
+        <div><span className="eyebrow">SELECTED LOCATION</span><b>Not selected</b></div>
+        <div><span className="eyebrow">ANALYSIS TYPE</span><b>Not requested</b></div>
+        <div><span className="eyebrow">OBSERVATIONS</span><b>Not retrieved</b></div>
+        <div><span className="eyebrow">DETECTED CHANGES</span><b>Not available</b></div>
+      </div>
+      <div className="analyst-explanation">
+        <b>Analysis workflow is not connected yet</b>
+        <p>The backend currently supports image upload, AI image interpretation and saved reports. A location-based analysis endpoint and validated detection-model integration are still pending. No analysis request has been sent from this panel.</p>
+      </div>
+      <div className="analyst-foot">
+        <span><ShieldCheck size={14} /> AI interpretations are not independently verified environmental measurements.</span>
+        <Link className="button button-small" to="/history">View reports <ArrowRight size={14} /></Link>
+      </div>
+    </section>
+  )
 }
 
 function History() {
-  const [place, setPlace] = useState('Assam · Brahmaputra basin')
-  const [module, setModule] = useState('Flood monitoring')
-  const [range, setRange] = useState('Last 12 months')
-  const [compare, setCompare] = useState(true)
-  const rows = chartData.map((d, i) => ({ ...d, baseline: Math.max(3, d.signals - (i % 2 ? 4 : 2)) }))
-  const download = () => {
-    const csv = ['date,signals,baseline', ...rows.map(d => `${d.date},${d.signals},${d.baseline}`)].join('\n')
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = 'geopulse-history.csv'; a.click(); URL.revokeObjectURL(a.href)
+
+  type Report = {
+    report_id: string
+    generated_at: string
+    report_title: string
+    image_details: {
+      filename: string
+      format: string
+      dimensions: {
+        width: number
+        height: number
+      }
+    }
+    detection_status: string
   }
-  return <main className="page-content"><PageHeading eyebrow="TEMPORAL INTELLIGENCE" title="Historical analysis">Compare observations across time to explore environmental change.</PageHeading><section className="panel history-filters"><div><label className="field-label">Location</label><select className="field-select" value={place} onChange={e => setPlace(e.target.value)}>{['Assam · Brahmaputra basin', 'Uttarakhand · Himalayan foothills', 'Odisha coast', 'Rajasthan · Thar region', 'Himalayas · glacier region'].map(x => <option key={x}>{x}</option>)}</select></div><div><label className="field-label">Monitoring module</label><select className="field-select" value={module} onChange={e => setModule(e.target.value)}>{['Flood monitoring', 'Ground movement', 'Marine intelligence', 'Glacier monitoring', 'Desert monitoring'].map(x => <option key={x}>{x}</option>)}</select></div><div><label className="field-label">Date range</label><select className="field-select" value={range} onChange={e => setRange(e.target.value)}>{['Last 30 days', 'Last 90 days', 'Last 12 months', 'Custom range'].map(x => <option key={x}>{x}</option>)}</select></div><button className="button" onClick={() => setCompare(!compare)}><SlidersHorizontal size={15} /> {compare ? 'Comparison on' : 'Compare'}</button></section><div className="-notice"><span className="notice-icon"><CircleHelp size={16} /></span><span><b>Observation time series</b><small>No observations are available until a satellite archive is connected.</small></span></div><section className="panel history-chart-panel"><div className="panel-head"><div><span className="eyebrow">{module.toUpperCase()} · {range.toUpperCase()}</span><h2>{place}</h2></div><button className="select-button" onClick={download} disabled={!rows.length}><Download size={14} /> Download CSV</button></div><div className="chart-wrap history-chart"><ResponsiveContainer width="100%" height="100%"><LineChart data={rows}><CartesianGrid stroke="#293a2c" vertical={false} /><XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fill: '#748297', fontSize: 11 }} /><YAxis tickLine={false} axisLine={false} tick={{ fill: '#748297', fontSize: 11 }} /><Tooltip contentStyle={{ background: '#17251b', border: '1px solid #314433', borderRadius: 8 }} /><Line name="Current period · " type="monotone" dataKey="signals" stroke="#78c77a" strokeWidth={2} dot={false} />{compare && <Line name="Comparison · " type="monotone" dataKey="baseline" stroke="#9bcf81" strokeWidth={2} strokeDasharray="5 5" dot={false} />}</LineChart></ResponsiveContainer></div><div className="chart-foot"><span><i className="legend-mint" /> Current period</span>{compare && <span><i className="legend-blue" /> Comparison period</span>}<span>No observations · not measured observations</span></div></section><div className="history-cards"><section className="panel"><span className="eyebrow">OBSERVATION COMPARISON</span><h3>Before & after</h3><p>Compare repeat observations from selected dates when imagery is connected.</p><div className="comparison-placeholder"><span><Layers size={19} /> Observation A</span><ArrowRight size={16} /><span><Layers size={19} /> Observation B</span></div><small>Imagery not connected ·  view</small></section><section className="panel"><span className="eyebrow">HISTORICAL RECORD</span><h3>Observation records</h3>{rows.slice(0, 3).map(r => <div className="history-row" key={r.date}><span className="status-dot" /><span>{r.date} · {module}</span><small>Awaiting data</small></div>)}</section></div><Analyst /></main>
+
+  type Comparison = {
+    comparison_id: string
+    comparison_type: string
+
+    previous_observation: {
+      report_id: string
+      generated_at: string
+      interpretation: string
+    }
+
+    latest_observation: {
+      report_id: string
+      generated_at: string
+      interpretation: string
+    }
+
+    pixel_comparison: {
+      status: string
+      comparison_method?: string
+      pixel_difference_percentage?: number
+      changed_pixels?: number
+      unchanged_pixels?: number
+      message?: string
+
+      visual_outputs?: {
+        heatmap: string
+        change_overlay: string
+      }
+    }
+
+    change_assessment: {
+      status: string
+      message: string
+    }
+
+    limitations: string[]
+    verification_required: boolean
+  }
+
+  const [reports, setReports] = useState<Report[]>([])
+  const [previousId, setPreviousId] = useState('')
+  const [latestId, setLatestId] = useState('')
+  const [comparison, setComparison] = useState<Comparison | null>(null)
+
+  const [loading, setLoading] = useState(false)
+  const [comparing, setComparing] = useState(false)
+  const [error, setError] = useState('')
+  const [downloadingId, setDownloadingId] = useState('')
+
+  // Fetch saved reports
+  useEffect(() => {
+
+    if (!apiConfigured) {
+      setError('Backend API is not configured.')
+      return
+    }
+
+    const fetchReports = async () => {
+
+      setLoading(true)
+
+      try {
+
+        const result = await apiRequest<{
+          status: string
+          reports: Report[]
+        }>('/api/reports')
+
+        setReports(result.reports)
+
+        if (result.reports.length >= 2) {
+          setLatestId(result.reports[0].report_id)
+          setPreviousId(result.reports[1].report_id)
+        }
+
+      } catch (err) {
+
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to fetch reports.'
+        )
+
+      } finally {
+        setLoading(false)
+      }
+    }
+
+    fetchReports()
+
+  }, [])
+
+  // Compare selected reports
+  const handleCompare = async () => {
+
+    if (!previousId || !latestId) {
+      setError('Please select both observations.')
+      return
+    }
+
+    if (previousId === latestId) {
+      setError('Select two different observations.')
+      return
+    }
+
+    setComparing(true)
+    setError('')
+    setComparison(null)
+
+    try {
+
+      const result = await apiRequest<{
+        status: string
+        comparison: Comparison
+      }>(
+        `/api/reports/compare?previous_id=${encodeURIComponent(previousId)}&latest_id=${encodeURIComponent(latestId)}`
+      )
+
+      setComparison(result.comparison)
+
+    } catch (err) {
+
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Comparison failed.'
+      )
+
+    } finally {
+      setComparing(false)
+    }
+  }
+
+  const handleDownloadPDF = async (reportId: string) => {
+    if (!reportId) return
+
+    setDownloadingId(reportId)
+    setError('')
+
+    try {
+      await downloadReportPDF(reportId)
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'PDF download failed.'
+      )
+    } finally {
+      setDownloadingId('')
+    }
+  }
+
+  const formatDate = (date: string) =>
+    new Date(date).toLocaleString()
+
+  const panelStyle: CSSProperties = {
+    background: '#142019',
+    border: '1px solid #304334',
+    borderRadius: '12px',
+    padding: '22px',
+    marginBottom: '20px',
+  }
+
+  const imageStyle: CSSProperties = {
+    width: '100%',
+    borderRadius: '9px',
+    display: 'block',
+    marginTop: '14px',
+  }
+
+  return (
+
+    <main className="page-content">
+
+      <PageHeading
+        eyebrow="TEMPORAL INTELLIGENCE"
+        title="Historical analysis"
+      >
+        Compare satellite observations across time using AI
+        interpretation and pixel-level visual analysis.
+      </PageHeading>
+
+      {/* REPORT SELECTION */}
+
+      <section className="panel" style={panelStyle}>
+
+        <div className="panel-head">
+          <div>
+            <span className="eyebrow">OBSERVATION COMPARISON</span>
+            <h2>Select observations</h2>
+          </div>
+
+          <span className="meta-tag">
+            {reports.length} REPORTS AVAILABLE
+          </span>
+        </div>
+
+        {loading && <p>Loading saved observations...</p>}
+
+        {!loading && (
+
+          <div style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+            gap: '18px',
+            marginTop: '20px'
+          }}>
+
+            <div>
+              <label className="field-label">
+                Previous observation
+              </label>
+
+              <select
+                className="field-select"
+                value={previousId}
+                onChange={e => setPreviousId(e.target.value)}
+              >
+
+                <option value="">Select previous report</option>
+
+                {reports.map(report => (
+                  <option
+                    key={report.report_id}
+                    value={report.report_id}
+                  >
+                    {report.report_id} — {formatDate(report.generated_at)}
+                  </option>
+                ))}
+
+              </select>
+            </div>
+
+            <div>
+              <label className="field-label">
+                Latest observation
+              </label>
+
+              <select
+                className="field-select"
+                value={latestId}
+                onChange={e => setLatestId(e.target.value)}
+              >
+
+                <option value="">Select latest report</option>
+
+                {reports.map(report => (
+                  <option
+                    key={report.report_id}
+                    value={report.report_id}
+                  >
+                    {report.report_id} — {formatDate(report.generated_at)}
+                  </option>
+                ))}
+
+              </select>
+            </div>
+
+          </div>
+
+        )}
+
+        <button
+          className="button"
+          style={{ marginTop: '22px' }}
+          onClick={handleCompare}
+          disabled={loading || comparing || reports.length < 2}
+        >
+
+          {comparing
+            ? 'Comparing observations...'
+            : 'Compare observations'}
+
+          <ArrowRight size={16} />
+
+        </button>
+
+        <button
+          className="button button-quiet"
+          style={{ marginTop: '12px', marginLeft: '10px' }}
+          onClick={() => handleDownloadPDF(latestId)}
+          disabled={!latestId || downloadingId !== ''}
+        >
+          <Download size={16} />
+          {downloadingId === latestId
+            ? 'Generating PDF...'
+            : 'Download Latest Report PDF'}
+        </button>
+
+        {error && (
+          <p style={{ color: '#ff8585', marginTop: '14px' }}>
+            {error}
+          </p>
+        )}
+
+        {!loading && reports.length < 2 && (
+          <p className="small-muted">
+            At least two saved reports are required.
+          </p>
+        )}
+
+      </section>
+
+      {/* COMPARISON RESULTS */}
+
+      {comparison && (
+
+        <>
+
+          {/* PIXEL STATISTICS */}
+
+          <section className="panel" style={panelStyle}>
+
+            <span className="eyebrow">
+              PIXEL-LEVEL COMPARISON
+            </span>
+
+            <h2>Visual change assessment</h2>
+
+            {comparison.pixel_comparison.status === 'completed' ? (
+
+              <div style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+                gap: '16px',
+                marginTop: '22px'
+              }}>
+
+                <div>
+                  <small>Pixel difference</small>
+                  <h2>
+                    {comparison.pixel_comparison.pixel_difference_percentage}%
+                  </h2>
+                </div>
+
+                <div>
+                  <small>Changed pixels</small>
+                  <h2>
+                    {comparison.pixel_comparison.changed_pixels?.toLocaleString()}
+                  </h2>
+                </div>
+
+                <div>
+                  <small>Unchanged pixels</small>
+                  <h2>
+                    {comparison.pixel_comparison.unchanged_pixels?.toLocaleString()}
+                  </h2>
+                </div>
+
+              </div>
+
+            ) : (
+
+              <p>
+                {comparison.pixel_comparison.message ??
+                  'Pixel comparison is unavailable.'}
+              </p>
+
+            )}
+
+            <p className="small-muted">
+              Comparison ID: {comparison.comparison_id}
+            </p>
+
+          </section>
+
+          {/* GENERATED VISUAL MAPS */}
+
+          {comparison.pixel_comparison.visual_outputs && (
+
+            <section className="panel" style={panelStyle}>
+
+              <span className="eyebrow">
+                GENERATED CHANGE MAPS
+              </span>
+
+              <h2>Visual comparison results</h2>
+
+              <div style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+                gap: '22px',
+                marginTop: '20px'
+              }}>
+
+                <div>
+                  <h3>Difference heatmap</h3>
+
+                  <img
+                    src={apiImageUrl(
+                      comparison.pixel_comparison.visual_outputs.heatmap
+                    )}
+                    alt="Satellite image difference heatmap"
+                    style={imageStyle}
+                  />
+
+                </div>
+
+                <div>
+                  <h3>Change overlay</h3>
+
+                  <img
+                    src={apiImageUrl(
+                      comparison.pixel_comparison.visual_outputs.change_overlay
+                    )}
+                    alt="Satellite image change overlay"
+                    style={imageStyle}
+                  />
+
+                </div>
+
+              </div>
+
+            </section>
+
+          )}
+
+          {/* AI INTERPRETATIONS */}
+
+          <section className="panel" style={panelStyle}>
+
+            <span className="eyebrow">
+              AI-POWERED ANALYSIS
+            </span>
+
+            <h2>Observation interpretations</h2>
+
+            <div style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+              gap: '20px',
+              marginTop: '20px'
+            }}>
+
+              <div>
+                <h3>Previous observation</h3>
+
+                <p className="small-muted">
+                  {comparison.previous_observation.report_id}
+                </p>
+
+                <p style={{ whiteSpace: 'pre-wrap', lineHeight: 1.7 }}>
+                  {comparison.previous_observation.interpretation}
+                </p>
+
+              </div>
+
+              <div>
+                <h3>Latest observation</h3>
+
+                <p className="small-muted">
+                  {comparison.latest_observation.report_id}
+                </p>
+
+                <p style={{ whiteSpace: 'pre-wrap', lineHeight: 1.7 }}>
+                  {comparison.latest_observation.interpretation}
+                </p>
+
+              </div>
+
+            </div>
+
+          </section>
+
+          {/* LIMITATIONS */}
+
+          <section className="panel" style={panelStyle}>
+
+            <span className="eyebrow">
+              VERIFICATION & RELIABILITY
+            </span>
+
+            <h2>Important limitations</h2>
+
+            <p>{comparison.change_assessment.message}</p>
+
+            <ul style={{ paddingLeft: '22px', lineHeight: 1.9 }}>
+
+              {comparison.limitations.map((item, index) => (
+                <li key={index}>{item}</li>
+              ))}
+
+            </ul>
+
+            <span className="status-tag">
+              Expert verification required
+            </span>
+
+          </section>
+
+        </>
+
+      )}
+
+    </main>
+
+  )
 }
 
 function About() {
